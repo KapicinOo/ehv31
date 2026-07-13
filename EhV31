@@ -1,0 +1,595 @@
+--[[
+    EMERGENCY HAMBURG – OMEGA ULTIMATE SCRIPT v3.0
+    TÜM ÖZELLİKLER:
+    ✅ Oyuncuyu yanına çek (pull player)
+    ✅ Kelepçe aç / çıkar (uncuff)
+    ✅ Kelepçe tak (cuff) - polis yetkisiyle
+    ✅ Işınlanma (oyuncuya / arabaya)
+    ✅ Tüm araçları fırlatma
+    ✅ Patlatma / Klonlama
+    ✅ Noclip / Görünmezlik
+    ✅ Turbo hız
+    ✅ Tüm oyuncuları atma (eject)
+    ✅ Para kasma
+    ✅ UI Menü + Kısayollar
+--]]
+
+local player = game.Players.LocalPlayer
+local char = player.Character or player.CharacterAdded:Wait()
+local hrp = char:WaitForChild("HumanoidRootPart")
+local mouse = player:GetMouse()
+
+-- KONFIGÜRASYON
+local PULL_FORCE = 300
+local TELEPORT_OFFSET = Vector3.new(0, 3, 0)
+local NOCLIP_ENABLED = false
+local INVISIBLE = false
+
+-- ============================================
+-- 1. OYUNCU BULMA FONKSİYONLARI
+-- ============================================
+local function findPlayerByName(name)
+    name = name:lower()
+    for _, plr in ipairs(game.Players:GetPlayers()) do
+        if plr.Name:lower():find(name) or plr.DisplayName:lower():find(name) then
+            return plr
+        end
+    end
+    return nil
+end
+
+local function getPlayerRoot(plr)
+    if not plr or not plr.Character then return nil end
+    return plr.Character:FindFirstChild("HumanoidRootPart")
+end
+
+local function getClosestPlayer()
+    local closest, minDist = nil, math.huge
+    for _, plr in ipairs(game.Players:GetPlayers()) do
+        if plr ~= player and plr.Character then
+            local root = plr.Character:FindFirstChild("HumanoidRootPart")
+            if root then
+                local dist = (hrp.Position - root.Position).Magnitude
+                if dist < minDist and dist < 100 then
+                    minDist = dist
+                    closest = plr
+                end
+            end
+        end
+    end
+    return closest
+end
+
+-- ============================================
+-- 2. OYUNCU ÇEKME (PULL PLAYER)
+-- ============================================
+local function pullPlayer(plr)
+    local root = getPlayerRoot(plr)
+    if not root then return false end
+    
+    -- Oyuncuyu sana doğru çeken BodyVelocity
+    local bv = Instance.new("BodyVelocity")
+    bv.MaxForce = Vector3.new(10000, 10000, 10000)
+    bv.Velocity = (hrp.Position - root.Position).Unit * PULL_FORCE
+    bv.Parent = root
+    
+    -- Ayrıca oyuncuyu havada tutmak için BodyGyro
+    local bg = Instance.new("BodyGyro")
+    bg.MaxTorque = Vector3.new(10000, 10000, 10000)
+    bg.Parent = root
+    
+    game:GetService("Debris"):AddItem(bv, 0.5)
+    game:GetService("Debris"):AddItem(bg, 0.5)
+    
+    return true
+end
+
+-- ============================================
+-- 3. KELEPÇE AÇMA / ÇIKARMA (UNCUFF)
+-- ============================================
+local function uncuffPlayer(plr)
+    if not plr or not plr.Character then return false end
+    
+    local success = false
+    
+    -- Yaygın kelepçe sistemleri (Emergency Hamburg özel)
+    local character = plr.Character
+    
+    -- Method 1: Cuff adlı aksesuarı kaldır
+    for _, child in ipairs(character:GetChildren()) do
+        if child.Name:lower():find("cuff") or child.Name:lower():find("kelep") then
+            child:Destroy()
+            success = true
+        end
+    end
+    
+    -- Method 2: Humanoid'deki kelepçe durumunu değiştir
+    local humanoid = character:FindFirstChild("Humanoid")
+    if humanoid then
+        -- Bazı oyunlar kelepçeyi State veya Attribute olarak tutar
+        if humanoid:FindFirstChild("Cuffed") then
+            humanoid.Cuffed.Value = false
+            success = true
+        end
+        if humanoid:FindFirstChild("IsCuffed") then
+            humanoid.IsCuffed.Value = false
+            success = true
+        end
+        -- Attribute kontrolü
+        if humanoid:GetAttribute("Cuffed") ~= nil then
+            humanoid:SetAttribute("Cuffed", false)
+            success = true
+        end
+        if humanoid:GetAttribute("IsCuffed") ~= nil then
+            humanoid:SetAttribute("IsCuffed", false)
+            success = true
+        end
+    end
+    
+    -- Method 3: Oyuncunun elindeki nesneyi kaldır (elleri serbest bırak)
+    for _, child in ipairs(character:GetChildren()) do
+        if child:IsA("Tool") and child.Name:lower():find("cuff") then
+            child:Destroy()
+            success = true
+        end
+    end
+    
+    -- Method 4: ReplicatedStorage üzerinden event gönder (oyunun kendi sistemine)
+    local remote = game:GetService("ReplicatedStorage"):FindFirstChild("Uncuff")
+    if remote then
+        remote:FireServer(plr)
+        success = true
+    end
+    
+    return success
+end
+
+-- ============================================
+-- 4. KELEPÇE TAKMA (CUFF) - POLİS YETKİSİYLE
+-- ============================================
+local function cuffPlayer(plr)
+    if not plr or not plr.Character then return false end
+    
+    local remote = game:GetService("ReplicatedStorage"):FindFirstChild("Cuff")
+    if remote then
+        remote:FireServer(plr)
+        return true
+    end
+    
+    -- Alternatif: Kelepçe tool'u oyuncuya ver
+    local cuffTool = game:GetService("ReplicatedStorage"):FindFirstChild("Handcuffs")
+    if cuffTool then
+        local clone = cuffTool:Clone()
+        clone.Parent = plr.Backpack or plr.Character
+        return true
+    end
+    
+    return false
+end
+
+-- ============================================
+-- 5. DİĞER YARDIMCI FONKSİYONLAR
+-- ============================================
+local function findEntityByName(name)
+    name = name:lower()
+    local results = {}
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if obj:IsA("BasePart") and obj.Name:lower():find(name) then
+            local root = obj.Parent and obj.Parent:FindFirstChild("HumanoidRootPart")
+            table.insert(results, root or obj)
+        end
+    end
+    return results
+end
+
+local function getNearestVehicle()
+    local nearest, minDist = nil, math.huge
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if obj:IsA("BasePart") and obj.Parent ~= char and obj.Parent:FindFirstChild("Humanoid") then
+            local dist = (hrp.Position - obj.Position).Magnitude
+            if dist < minDist and dist < 100 then
+                minDist = dist
+                nearest = obj
+            end
+        end
+    end
+    return nearest
+end
+
+local function pullEntity(entity)
+    if not entity then return end
+    local bv = Instance.new("BodyVelocity")
+    bv.MaxForce = Vector3.new(10000, 10000, 10000)
+    bv.Velocity = (hrp.Position - entity.Position).Unit * PULL_FORCE
+    bv.Parent = entity
+    game:GetService("Debris"):AddItem(bv, 0.3)
+end
+
+local function teleportTo(entity)
+    if not entity then return end
+    hrp.CFrame = CFrame.new(entity.Position + TELEPORT_OFFSET)
+end
+
+local function explodeEntity(entity)
+    if not entity then return end
+    local explosion = Instance.new("Explosion")
+    explosion.Position = entity.Position
+    explosion.BlastRadius = 20
+    explosion.BlastPressure = 1000
+    explosion.Parent = workspace
+end
+
+local function cloneEntity(entity)
+    if not entity then return end
+    local clone = entity.Parent:Clone()
+    clone.Parent = workspace
+    clone.PrimaryPart.CFrame = entity.CFrame + Vector3.new(5, 0, 0)
+end
+
+local function toggleNoclip()
+    NOCLIP_ENABLED = not NOCLIP_ENABLED
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") then
+            part.CanCollide = not NOCLIP_ENABLED
+        end
+    end
+    player:Chat(NOCLIP_ENABLED and "🌀 NOCLIP AÇIK" or "🌀 NOCLIP KAPALI")
+end
+
+local function toggleInvisibility()
+    INVISIBLE = not INVISIBLE
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") then
+            part.Transparency = INVISIBLE and 1 or 0
+        end
+    end
+    player:Chat(INVISIBLE and "👻 GÖRÜNMEZ" or "👻 GÖRÜNÜR")
+end
+
+local function boostVehicle()
+    local vehicle = char.Parent:FindFirstChild("HumanoidRootPart")
+    if not vehicle then return end
+    local bv = Instance.new("BodyVelocity")
+    bv.MaxForce = Vector3.new(100000, 100000, 100000)
+    bv.Velocity = hrp.CFrame.LookVector * 500
+    bv.Parent = vehicle
+    game:GetService("Debris"):AddItem(bv, 0.1)
+    player:Chat("🚀 TURBO AKTİF!")
+end
+
+local function ejectPlayers()
+    for _, plr in ipairs(game.Players:GetPlayers()) do
+        if plr ~= player and plr.Character then
+            local root = plr.Character:FindFirstChild("HumanoidRootPart")
+            if root then
+                root.CFrame = root.CFrame + Vector3.new(0, 50, 0)
+            end
+        end
+    end
+    player:Chat("👋 TÜM OYUNCULAR ATILDI!")
+end
+
+local function fakeMoney()
+    local cash = player.PlayerGui:FindFirstChild("CashDisplay")
+    if cash then
+        cash.Text = "$999,999,999"
+        player:Chat("💰 PARA KASILDI (görsel)")
+    end
+end
+
+-- ============================================
+-- 6. KOMUT İŞLEYİCİ (TÜM KOMUTLAR)
+-- ============================================
+local function processCommand(msg)
+    if msg:sub(1,1) ~= "/" then return end
+    local parts = {}
+    for word in msg:gmatch("%S+") do table.insert(parts, word) end
+    if #parts < 1 then return end
+    
+    local cmd = parts[1]:lower()
+    local target = table.concat(parts, " ", 2)
+    
+    -- OYUNCU KOMUTLARI
+    if cmd == "/pullplayer" or cmd == "/pp" then
+        local plr = findPlayerByName(target)
+        if plr then
+            pullPlayer(plr)
+            player:Chat("🔄 " .. plr.Name .. " çekiliyor!")
+        else
+            player:Chat("❌ Oyuncu bulunamadı: " .. target)
+        end
+        
+    elseif cmd == "/tpplayer" or cmd == "/tp" then
+        local plr = findPlayerByName(target)
+        if plr then
+            local root = getPlayerRoot(plr)
+            if root then
+                teleportTo(root)
+                player:Chat("✨ " .. plr.Name .. "'a ışınlandın!")
+            end
+        else
+            -- Oyuncu yoksa araç/nesne dene
+            local entities = findEntityByName(target)
+            if #entities > 0 then
+                teleportTo(entities[1])
+                player:Chat("✨ Işınlandı: " .. entities[1].Parent.Name)
+            else
+                player:Chat("❌ Hedef bulunamadı: " .. target)
+            end
+        end
+        
+    elseif cmd == "/bringplayer" or cmd == "/bp" then
+        local plr = findPlayerByName(target)
+        if plr then
+            local root = getPlayerRoot(plr)
+            if root then
+                pullPlayer(plr)
+                wait(0.3)
+                teleportTo(root)
+                player:Chat("⚡ " .. plr.Name .. " çekildi & ışınlandı!")
+            end
+        else
+            player:Chat("❌ Oyuncu bulunamadı: " .. target)
+        end
+        
+    elseif cmd == "/uncuff" or cmd == "/uc" then
+        local plr = findPlayerByName(target)
+        if plr then
+            if uncuffPlayer(plr) then
+                player:Chat("🔓 " .. plr.Name .. " kelepçeleri açıldı!")
+            else
+                player:Chat("⚠️ " .. plr.Name .. " kelepçeleri açılamadı (sistem bulunamadı)")
+            end
+        else
+            player:Chat("❌ Oyuncu bulunamadı: " .. target)
+        end
+        
+    elseif cmd == "/cuff" then
+        local plr = findPlayerByName(target)
+        if plr then
+            if cuffPlayer(plr) then
+                player:Chat("🔗 " .. plr.Name .. " kelepçelendi!")
+            else
+                player:Chat("⚠️ " .. plr.Name .. " kelepçelenemedi")
+            end
+        else
+            player:Chat("❌ Oyuncu bulunamadı: " .. target)
+        end
+        
+    -- ARAÇ KOMUTLARI
+    elseif cmd == "/pull" then
+        local entities = findEntityByName(target)
+        if #entities > 0 then
+            for _, e in ipairs(entities) do pullEntity(e) end
+            player:Chat("🔄 " .. #entities .. " nesne çekildi: " .. target)
+        end
+        
+    elseif cmd == "/bring" then
+        local entities = findEntityByName(target)
+        if #entities > 0 then
+            for _, e in ipairs(entities) do pullEntity(e) end
+            wait(0.3)
+            teleportTo(entities[1])
+            player:Chat("⚡ Çekildi & Işınlandı: " .. target)
+        end
+        
+    elseif cmd == "/boom" then
+        local entities = findEntityByName(target)
+        if #entities > 0 then
+            for _, e in ipairs(entities) do explodeEntity(e) end
+            player:Chat("💥 " .. #entities .. " nesne patlatıldı!")
+        end
+        
+    elseif cmd == "/clone" then
+        local entities = findEntityByName(target)
+        if #entities > 0 then
+            for _, e in ipairs(entities) do cloneEntity(e) end
+            player:Chat("📋 " .. #entities .. " nesne klonlandı!")
+        end
+        
+    -- DİĞER KOMUTLAR
+    elseif cmd == "/eject" then
+        ejectPlayers()
+    elseif cmd == "/speed" then
+        boostVehicle()
+    elseif cmd == "/noclip" then
+        toggleNoclip()
+    elseif cmd == "/invis" then
+        toggleInvisibility()
+    elseif cmd == "/money" then
+        fakeMoney()
+    elseif cmd == "/all" then
+        for _, obj in ipairs(workspace:GetDescendants()) do
+            if obj:IsA("BasePart") and obj.Parent:FindFirstChild("Humanoid") then
+                pullEntity(obj)
+            end
+        end
+        player:Chat("🌪️ TÜM ARAÇLAR FIRLATILDI!")
+    end
+end
+
+-- ============================================
+-- 7. UI MENÜ
+-- ============================================
+local function createMenu()
+    local sg = Instance.new("ScreenGui")
+    sg.Parent = player.PlayerGui
+    
+    local main = Instance.new("Frame")
+    main.Size = UDim2.new(0, 280, 0, 520)
+    main.Position = UDim2.new(0, 10, 0, 10)
+    main.BackgroundColor3 = Color3.fromRGB(10, 10, 20)
+    main.BackgroundTransparency = 0.15
+    main.Parent = sg
+    
+    -- Başlık
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0, 30)
+    title.Text = "🔧 OMEGA ULTIMATE v3.0"
+    title.TextColor3 = Color3.fromRGB(255, 50, 50)
+    title.BackgroundTransparency = 1
+    title.Font = Enum.Font.SourceSansBold
+    title.TextSize = 18
+    title.Parent = main
+    
+    local buttons = {
+        {"🔄 Oyuncu Çek (en yakın)", "pullnear"},
+        {"✨ Oyuncuya Işınlan (en yakın)", "tpnear"},
+        {"🔓 Kelepçe Aç (en yakın)", "uncuffnear"},
+        {"🔗 Kelepçe Tak (en yakın)", "cuffnear"},
+        {"🚗 En Yakın Aracı Çağır", "car"},
+        {"🌪️ Tüm Araçları Fırlat", "all"},
+        {"💥 En Yakın Aracı Patlat", "boom"},
+        {"📋 En Yakın Aracı Klonla", "clone"},
+        {"🌀 Noclip (Duvardan Geç)", "noclip"},
+        {"👻 Görünmezlik", "invis"},
+        {"🚀 Turbo Hız", "speed"},
+        {"👋 Tüm Oyuncuları At", "eject"},
+        {"💰 Para Kas (görsel)", "money"},
+    }
+    
+    for i, btnData in ipairs(buttons) do
+        local btn = Instance.new("TextButton")
+        btn.Size = UDim2.new(0.95, 0, 0, 28)
+        btn.Position = UDim2.new(0.025, 0, 0, 35 + (i-1) * 33)
+        btn.Text = btnData[1]
+        btn.BackgroundColor3 = Color3.fromRGB(25, 25, 45)
+        btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        btn.Font = Enum.Font.SourceSansBold
+        btn.TextSize = 13
+        btn.Parent = main
+        
+        btn.MouseButton1Click:Connect(function()
+            local cmd = btnData[2]
+            if cmd == "pullnear" then
+                local plr = getClosestPlayer()
+                if plr then pullPlayer(plr); player:Chat("🔄 " .. plr.Name .. " çekiliyor!") end
+            elseif cmd == "tpnear" then
+                local plr = getClosestPlayer()
+                if plr then
+                    local root = getPlayerRoot(plr)
+                    if root then teleportTo(root); player:Chat("✨ " .. plr.Name .. "'a ışınlandın!") end
+                end
+            elseif cmd == "uncuffnear" then
+                local plr = getClosestPlayer()
+                if plr then
+                    if uncuffPlayer(plr) then
+                        player:Chat("🔓 " .. plr.Name .. " kelepçeleri açıldı!")
+                    end
+                end
+            elseif cmd == "cuffnear" then
+                local plr = getClosestPlayer()
+                if plr then
+                    if cuffPlayer(plr) then
+                        player:Chat("🔗 " .. plr.Name .. " kelepçelendi!")
+                    end
+                end
+            elseif cmd == "car" then
+                local near = getNearestVehicle()
+                if near then
+                    pullEntity(near)
+                    wait(0.2)
+                    teleportTo(near)
+                    player:Chat("🚗 En yakın araç çağrıldı!")
+                end
+            elseif cmd == "all" then
+                for _, obj in ipairs(workspace:GetDescendants()) do
+                    if obj:IsA("BasePart") and obj.Parent:FindFirstChild("Humanoid") then
+                        pullEntity(obj)
+                    end
+                end
+                player:Chat("🌪️ TÜM ARAÇLAR FIRLATILDI!")
+            elseif cmd == "boom" then
+                local near = getNearestVehicle()
+                if near then explodeEntity(near) end
+            elseif cmd == "clone" then
+                local near = getNearestVehicle()
+                if near then cloneEntity(near) end
+            elseif cmd == "noclip" then
+                toggleNoclip()
+            elseif cmd == "invis" then
+                toggleInvisibility()
+            elseif cmd == "speed" then
+                boostVehicle()
+            elseif cmd == "eject" then
+                ejectPlayers()
+            elseif cmd == "money" then
+                fakeMoney()
+            end
+        end)
+    end
+end
+
+-- ============================================
+-- 8. KLAVYE KISA YOLLARI
+-- ============================================
+mouse.KeyDown:Connect(function(key)
+    local keyMap = {
+        ["f1"] = function()
+            local plr = getClosestPlayer()
+            if plr then pullPlayer(plr); player:Chat("🔄 " .. plr.Name .. " çekiliyor!") end
+        end,
+        ["f2"] = function()
+            local plr = getClosestPlayer()
+            if plr then
+                local root = getPlayerRoot(plr)
+                if root then teleportTo(root); player:Chat("✨ " .. plr.Name .. "'a ışınlandın!") end
+            end
+        end,
+        ["f3"] = function()
+            local plr = getClosestPlayer()
+            if plr then
+                if uncuffPlayer(plr) then
+                    player:Chat("🔓 " .. plr.Name .. " kelepçeleri açıldı!")
+                end
+            end
+        end,
+        ["f4"] = function()
+            local near = getNearestVehicle()
+            if near then
+                pullEntity(near)
+                wait(0.2)
+                teleportTo(near)
+                player:Chat("🚗 En yakın araç çağrıldı!")
+            end
+        end,
+        ["f5"] = toggleNoclip,
+        ["f6"] = toggleInvisibility,
+        ["f7"] = boostVehicle,
+        ["f8"] = ejectPlayers,
+    }
+    if keyMap[key:lower()] then keyMap[key:lower()]() end
+end)
+
+-- ============================================
+-- 9. CHAT HOOK (KOMUT YAKALAMA)
+-- ============================================
+local function setupChatHook()
+    local chat = game:GetService("ReplicatedStorage"):FindFirstChild("DefaultChatSystemChatEvents")
+    if chat then
+        local msgEvent = chat:FindFirstChild("OnMessageDoneFiltering")
+        if msgEvent then
+            msgEvent.OnClientEvent:Connect(function(data)
+                if data and data.Message then
+                    processCommand(data.Message)
+                end
+            end)
+        end
+    end
+end
+
+-- ============================================
+-- 10. BAŞLAT
+-- ============================================
+setupChatHook()
+createMenu()
+
+player:Chat("🔧 OMEGA ULTIMATE v3.0 AKTİF")
+player:Chat("📌 KOMUTLAR:")
+player:Chat("   /pullplayer [isim] - /pp [isim]")
+player:Chat("   /tpplayer [isim] - /tp [isim]")
+player:Chat("   /bringplayer [isim] - /bp [isim]")
+player:Chat("   /uncuff [isim] - /uc [isim]")
+player:Chat("   /cuff [isim]")
+player:Chat("   /pull /bring /boom /clone /speed /noclip /invis /eject /money /all")
+player:Chat("⌨️ F1: Oyuncu çek | F2: Oyuncuya ışınlan | F3: Kelepçe aç | F4: Araç çağır")
